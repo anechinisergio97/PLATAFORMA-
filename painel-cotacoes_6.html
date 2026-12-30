@@ -648,6 +648,7 @@
       </div>
       <input type="month" id="rel-mes">
       <input type="number" id="rel-ano" min="2020" max="2100" style="width:90px;">
+      <select id="rel-arquivo" title="Abrir um ano já arquivado"><option value="">📦 Anos arquivados</option></select>
       <select id="rel-categoria"><option value="">Todas as categorias</option></select>
       <button class="ghost" id="rel-btn-pdf">⬇ PDF</button>
       <button class="ghost" id="rel-btn-excel">⬇ Excel</button>
@@ -873,7 +874,7 @@
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
-  getFirestore, doc, onSnapshot, setDoc, getDoc, collection, query, where, updateDoc, deleteDoc
+  getFirestore, doc, onSnapshot, setDoc, getDoc, collection, query, where, updateDoc, deleteDoc, getDocs
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import {
   getStorage, ref, uploadBytes, getDownloadURL
@@ -1149,10 +1150,47 @@ function calcLinhasRelatorio(lista){
   return { linhas, totalGasto, totalEconomia };
 }
 
+// ---- Anos arquivados: continuam disponíveis nos relatórios ----
+let arquivoCotacoes = [];
+let arquivoAnos = [];
+let arquivoCarregado = false;
+async function carregarArquivos(force){
+  if(!currentUser || isRequisitante || (arquivoCarregado && !force)) return;
+  arquivoCarregado = true;
+  const sel = document.getElementById('rel-arquivo');
+  try{
+    const snap = await getDocs(collection(db, 'painel'));
+    const todas = [];
+    const anos = new Set();
+    snap.docs.filter(d => d.id.startsWith('arquivo-')).forEach(d => {
+      const v = d.data() || {};
+      if(v.ano) anos.add(String(v.ano));
+      (v.cotacoes || []).forEach(c => { todas.push(c); if(c.dataAprovacaoISO) anos.add(c.dataAprovacaoISO.slice(0, 4)); });
+    });
+    arquivoCotacoes = todas;
+    arquivoAnos = [...anos].sort().reverse();
+    sel.innerHTML = '<option value="">📦 Anos arquivados' + (arquivoAnos.length ? '' : ' (nenhum)') + '</option>' + arquivoAnos.map(a => `<option value="${a}">Abrir ${a}</option>`).join('');
+  }catch(e){
+    console.warn('Não foi possível ler os anos arquivados', e);
+    sel.innerHTML = '<option value="">📦 Arquivo indisponível</option>';
+    arquivoCarregado = false;
+    return;
+  }
+  renderRelatorio();
+}
+document.getElementById('rel-arquivo').addEventListener('change', (e) => {
+  const ano = e.target.value;
+  if(!ano) return;
+  document.getElementById('rel-ano').value = ano;
+  document.getElementById('rel-btn-anual').click();
+  e.target.value = '';
+});
+
 function aprovadasDoPeriodo(){
   const mesFiltro = document.getElementById('rel-mes').value; // "YYYY-MM"
   const anoFiltro = document.getElementById('rel-ano').value; // "YYYY"
-  return cotacoes.filter(c => {
+  const base = cotacoes.concat(arquivoCotacoes.filter(a => !cotacoes.some(c => c.id === a.id)));
+  return base.filter(c => {
     if(c.status !== 'aprovada' || !c.dataAprovacaoISO) return false;
     const catSel = (document.getElementById('rel-categoria') || {}).value || '';
     if(catSel === '__sem__' ? !!(c.categoria || '').trim() : (catSel && normCat(c.categoria) !== normCat(catSel))) return false;
@@ -1175,6 +1213,7 @@ function rotuloPeriodo(){
 }
 
 function renderRelatorio(){
+  carregarArquivos();
   atualizarFiltroCategorias();
   const aprovadasNoPeriodo = aprovadasDoPeriodo();
   const { linhas, totalGasto, totalEconomia } = calcLinhasRelatorio(aprovadasNoPeriodo);
@@ -3102,6 +3141,7 @@ document.getElementById('btn-arquivar').addEventListener('click', async () => {
   cotacoes = abertas;
   economiaExcel = 0;
   await saveData();
+  carregarArquivos(true);
   render();
   alert('Ano ' + anoTxt + ' arquivado! ' + abertas.length + ' cotação(ões) em andamento (enviadas, em análise e finalização) foram mantidas no painel para o novo ano.');
 });
