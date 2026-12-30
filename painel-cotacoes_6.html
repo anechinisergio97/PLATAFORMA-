@@ -3061,7 +3061,8 @@ document.getElementById('btn-arquivar').addEventListener('click', async () => {
 
   const msg = 'Arquivar o ano ' + anoTxt + '?\n\n' +
     '• ' + fechadas.length + ' cotação(ões) aprovada(s)/perdida(s) serão salvas no arquivo e removidas do painel.\n' +
-    '• ' + abertas.length + ' cotação(ões) em andamento continuam no painel.\n' +
+    '• ' + abertas.length + ' cotação(ões) em andamento CONTINUAM no painel para o novo ano (' +
+      [['enviada','Enviadas'],['analise','Em análise'],['finalizacao','Finalização']].map(x => abertas.filter(c => c.status === x[0]).length + ' ' + x[1]).join(', ') + ').\n' +
     '• A "Economia anterior (Excel)" será zerada para o novo ano (o valor fica guardado no arquivo).\n' +
     '• Um Excel com tudo será baixado agora como segurança.\n\n' +
     'Isso vale para todo mundo que usa este painel. Continuar?';
@@ -3102,7 +3103,7 @@ document.getElementById('btn-arquivar').addEventListener('click', async () => {
   economiaExcel = 0;
   await saveData();
   render();
-  alert('Ano ' + anoTxt + ' arquivado! O painel está pronto para o novo ano.');
+  alert('Ano ' + anoTxt + ' arquivado! ' + abertas.length + ' cotação(ões) em andamento (enviadas, em análise e finalização) foram mantidas no painel para o novo ano.');
 });
 
 document.getElementById('btn-reset').addEventListener('click', () => {
