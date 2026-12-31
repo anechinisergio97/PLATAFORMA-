@@ -523,6 +523,24 @@
     .card[draggable="true"]{-webkit-user-drag:none;}
     .menu-card:hover, .card:hover{transform:none;}
   }
+
+  /* ===== Visualização dos anos arquivados ===== */
+  .arq-overlay{position:fixed; inset:0; background:var(--bg); z-index:150; overflow-y:auto; display:none; padding:20px max(16px, env(safe-area-inset-right)) 60px max(16px, env(safe-area-inset-left));}
+  .arq-overlay.open{display:block;}
+  .arq-inner{max-width:1200px; margin:0 auto;}
+  .arq-top{display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; margin-bottom:16px;}
+  .arq-top h2{margin:0; font-size:22px;}
+  .arq-top .arq-ctrl{display:flex; gap:8px; align-items:center; flex-wrap:wrap;}
+  .arq-top select{background:var(--panel-2); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:15px; min-height:44px;}
+  .arq-aviso{background:var(--panel-2); border:1px dashed var(--line); color:var(--muted); font-size:12.5px; padding:8px 12px; border-radius:8px; margin-bottom:14px;}
+  .arq-stats{display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin-bottom:20px;}
+  .arq-stats .stat{text-align:left; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px;}
+  .arq-board{display:grid; grid-template-columns:1fr 1fr; gap:16px; align-items:start;}
+  .arq-col h3{font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:0 0 10px;}
+  .arq-col .card{cursor:default; margin-bottom:10px;}
+  .arq-mes{font-size:12px; font-weight:700; color:var(--accent); margin:14px 0 8px; text-transform:uppercase; letter-spacing:.06em;}
+  .arq-vazio{color:var(--muted); font-size:13px; padding:20px; text-align:center; border:1px dashed var(--line); border-radius:10px;}
+  @media (max-width: 900px){ .arq-board{grid-template-columns:1fr;} }
   #print-area{display:none;}
   @media print{
     body *{ visibility:hidden; }
@@ -737,6 +755,21 @@
   <div class="modal" style="max-width:680px;" id="rq-detail"></div>
 </div>
 
+
+<div class="arq-overlay" id="arq-overlay">
+  <div class="arq-inner">
+    <div class="arq-top">
+      <h2>📂 Anos arquivados</h2>
+      <div class="arq-ctrl">
+        <select id="arq-ano"></select>
+        <button class="ghost" id="arq-fechar">✕ Fechar</button>
+      </div>
+    </div>
+    <div class="arq-aviso">Somente consulta. Aqui ficam as cotações aprovadas e perdidas do ano arquivado.</div>
+    <div class="arq-stats" id="arq-stats"></div>
+    <div class="arq-board" id="arq-board"></div>
+  </div>
+</div>
 <div class="modal-overlay" id="cv-overlay">
   <div class="modal" style="max-width:640px;">
     <h2>Enviar cotação aos fornecedores</h2>
@@ -803,6 +836,7 @@
     <button class="ghost" id="btn-export">⬇ Exportar dados</button>
     <button class="ghost" id="btn-import">⬆ Importar dados</button>
     <input type="file" id="input-import" accept="application/json" style="display:none;">
+    <button class="ghost" id="btn-ver-arquivo">📂 Selecione o ano</button>
     <button class="ghost" id="btn-arquivar">📦 Arquivar ano</button>
     <button class="ghost" id="btn-reset">Limpar tudo</button>
   </div>
@@ -1153,6 +1187,7 @@ function calcLinhasRelatorio(lista){
 // ---- Anos arquivados: continuam disponíveis nos relatórios ----
 let arquivoCotacoes = [];
 let arquivoAnos = [];
+let arquivoPorAno = {};
 let arquivoCarregado = false;
 async function carregarArquivos(force){
   if(!currentUser || isRequisitante || (arquivoCarregado && !force)) return;
@@ -1162,12 +1197,18 @@ async function carregarArquivos(force){
     const snap = await getDocs(collection(db, 'painel'));
     const todas = [];
     const anos = new Set();
+    const porAno = {};
     snap.docs.filter(d => d.id.startsWith('arquivo-')).forEach(d => {
       const v = d.data() || {};
       if(v.ano) anos.add(String(v.ano));
+      const chave = String(v.ano || ((v.cotacoes || []).find(c => c.dataAprovacaoISO) || {dataAprovacaoISO: '????'}).dataAprovacaoISO.slice(0, 4));
+      const pa = porAno[chave] || (porAno[chave] = { cotacoes: [], economiaExcel: 0 });
+      (v.cotacoes || []).forEach(c => { if(!pa.cotacoes.some(x => x.id === c.id)) pa.cotacoes.push(c); });
+      pa.economiaExcel += Number(v.economiaExcel) || 0;
       (v.cotacoes || []).forEach(c => { todas.push(c); if(c.dataAprovacaoISO) anos.add(c.dataAprovacaoISO.slice(0, 4)); });
     });
     arquivoCotacoes = todas;
+    arquivoPorAno = porAno;
     arquivoAnos = [...anos].sort().reverse();
     sel.innerHTML = '<option value="">📦 Anos arquivados' + (arquivoAnos.length ? '' : ' (nenhum)') + '</option>' + arquivoAnos.map(a => `<option value="${a}">Abrir ${a}</option>`).join('');
   }catch(e){
@@ -3086,6 +3127,68 @@ document.getElementById('rel-btn-pdf').addEventListener('click', () => {
   `;
   window.print();
 });
+
+
+// ---- Abrir um ano arquivado (somente consulta) ----
+const MESES_ARQ = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+function dataBR(iso){ if(!iso) return ''; const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; }
+function cardArquivoHtml(c){
+  const fornecedores = c.fornecedores || [];
+  const precos = fornecedores.map(f => parsePrice(f.preco)).filter(v => v !== null);
+  const menor = precos.length ? Math.min(...precos) : null;
+  const forn = fornecedores.map(f => {
+    const p = parsePrice(f.preco);
+    return `<div class="forn-row ${f.fechado ? 'fechado' : ''} ${menor !== null && p === menor ? 'menor' : ''}">
+      <span class="forn-nome">${escapeHtml(f.nome)}${f.fechado ? '<span class="forn-tag">Fechado</span>' : ''}</span>
+      <span class="forn-preco">${f.preco ? 'R$ ' + escapeHtml(f.preco) : '—'}</span>
+    </div>${f.condicoes ? `<div class="forn-cond">${escapeHtml(f.condicoes)}</div>` : ''}`;
+  }).join('');
+  const eco = economiaCotacao(c);
+  return `<div class="card">
+    <div class="produto">${escapeHtml(c.produto)}</div>
+    ${c.categoria ? `<div class="cat-tag">${escapeHtml(c.categoria)}</div>` : ''}
+    <div class="fornecedores">${forn}</div>
+    ${eco > 0 ? `<div class="saving-badge">Economia de R$ ${formatMoney(eco)}</div>` : ''}
+    <div class="meta"><span></span><span class="prazo">${c.status === 'aprovada' && c.dataAprovacaoISO ? 'Aprovada em ' + dataBR(c.dataAprovacaoISO) : ''}</span></div>
+  </div>`;
+}
+function renderArquivoAno(){
+  const ano = document.getElementById('arq-ano').value;
+  const dados = arquivoPorAno[ano];
+  const stats = document.getElementById('arq-stats');
+  const board = document.getElementById('arq-board');
+  if(!dados){ stats.innerHTML = ''; board.innerHTML = '<div class="arq-vazio">Nenhum ano arquivado encontrado.</div>'; return; }
+  const aprov = dados.cotacoes.filter(c => c.status === 'aprovada').sort((a, b) => (b.dataAprovacaoISO || '').localeCompare(a.dataAprovacaoISO || ''));
+  const perd = dados.cotacoes.filter(c => c.status === 'perdida');
+  const eco = dados.cotacoes.reduce((s, c) => s + economiaCotacao(c), 0);
+  const { totalGasto } = calcLinhasRelatorio(aprov);
+  const st = (n, l, cls) => `<div class="stat"><div class="num ${cls || ''}">${n}</div><div class="lbl">${l}</div></div>`;
+  stats.innerHTML = st(dados.cotacoes.length, 'Cotações do ano') + st(aprov.length, 'Aprovadas') + st(perd.length, 'Perdidas') +
+    st('R$ ' + formatMoney(totalGasto), 'Total gasto (aprovadas)') +
+    st('R$ ' + formatMoney(eco), 'Economia das cotações', 'saving') +
+    st('R$ ' + formatMoney(dados.economiaExcel), 'Economia anterior (Excel)') +
+    st('R$ ' + formatMoney(eco + dados.economiaExcel), 'Economia total do ano', 'saving');
+  let aprHtml = '', mesAtual = '';
+  aprov.forEach(c => {
+    const m = (c.dataAprovacaoISO || '').slice(0, 7);
+    if(m !== mesAtual){ mesAtual = m; aprHtml += `<div class="arq-mes">${m ? MESES_ARQ[parseInt(m.slice(5), 10) - 1] + ' ' + m.slice(0, 4) : 'Sem data'}</div>`; }
+    aprHtml += cardArquivoHtml(c);
+  });
+  board.innerHTML = `<div class="arq-col"><h3>Aprovadas (${aprov.length})</h3>${aprHtml || '<div class="arq-vazio">Nenhuma aprovada.</div>'}</div>
+    <div class="arq-col"><h3>Perdidas (${perd.length})</h3>${perd.map(cardArquivoHtml).join('') || '<div class="arq-vazio">Nenhuma perdida.</div>'}</div>`;
+}
+document.getElementById('btn-ver-arquivo').addEventListener('click', async () => {
+  await carregarArquivos(true);
+  const anos = Object.keys(arquivoPorAno).sort().reverse();
+  if(!anos.length){ alert('Nenhum ano arquivado foi encontrado (ou o painel não tem permissão para ler o arquivo).'); return; }
+  const sel = document.getElementById('arq-ano');
+  sel.innerHTML = anos.map(a => `<option value="${a}">Ano ${a}</option>`).join('');
+  renderArquivoAno();
+  document.getElementById('arq-overlay').classList.add('open');
+  document.getElementById('arq-overlay').scrollTop = 0;
+});
+document.getElementById('arq-ano').addEventListener('change', renderArquivoAno);
+document.getElementById('arq-fechar').addEventListener('click', () => document.getElementById('arq-overlay').classList.remove('open'));
 
 document.getElementById('btn-arquivar').addEventListener('click', async () => {
   if(!isAdmin) return;
